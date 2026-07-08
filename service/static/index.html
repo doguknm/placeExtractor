@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>placeExtractor Review Tool</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-container">
+      <div class="logo">
+        <span class="logo-icon">📍</span>
+        <h1>placeExtractor <span class="badge badge-subtitle">Review Tool</span></h1>
+      </div>
+      <div role="tablist" class="tablist">
+        <button role="tab" id="tab-upload" aria-controls="panel-upload" aria-selected="true" class="tab-button active">
+          Upload/Status
+        </button>
+        <button role="tab" id="tab-review" aria-controls="panel-review" aria-selected="false" class="tab-button">
+          Review Drafts
+        </button>
+        <button role="tab" id="tab-rules" aria-controls="panel-rules" aria-selected="false" class="tab-button">
+          Extraction Rules
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-content">
+    <!-- Tab 1: Upload / Status -->
+    <section role="tabpanel" id="panel-upload" aria-labelledby="tab-upload" class="panel">
+      <div class="panel-header">
+        <h2>Ingest Social History Export</h2>
+        <p class="panel-desc">Upload your Instagram message history export ZIP file to run the extraction pipeline.</p>
+      </div>
+
+      <div class="card upload-card">
+        <div class="form-group">
+          <label for="file-input" class="form-label">Instagram Export File (.zip)</label>
+          <div class="file-dropzone" id="dropzone">
+            <input type="file" id="file-input" accept=".zip" class="file-input">
+            <div class="dropzone-prompt">
+              <span class="dropzone-icon">📁</span>
+              <span class="dropzone-text">Click to browse or drag & drop Instagram .zip export</span>
+            </div>
+            <div class="file-info hidden" id="file-info">
+              <span class="file-icon">📄</span>
+              <span class="file-name" id="selected-file-name">filename.zip</span>
+              <button class="btn-clear-file" id="btn-clear-file" aria-label="Clear selected file" type="button">×</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="city-hint-input" class="form-label">City Hint (Optional)</label>
+          <input type="text" id="city-hint-input" class="form-control" placeholder="e.g. Istanbul, London, Munich" autocomplete="off">
+          <small class="form-help">Helps the location resolver identify places in the correct region.</small>
+        </div>
+
+        <button id="upload-button" class="btn btn-primary btn-block">
+          <span class="btn-text">Start Extraction</span>
+          <span class="spinner hidden" id="upload-spinner"></span>
+        </button>
+      </div>
+
+      <div class="card status-card hidden" id="status-card">
+        <h3 class="card-title">Job Status</h3>
+        <div id="status-region" aria-live="polite" class="status-region">
+          <div class="status-indicator">
+            <span class="status-dot status-pending" id="status-dot"></span>
+            <span class="status-label" id="status-label">Pending</span>
+          </div>
+          <div class="progress-bar-container hidden" id="progress-bar-container">
+            <div class="progress-bar-fill" id="progress-bar-fill"></div>
+          </div>
+          <div class="stats-grid hidden" id="stats-grid">
+            <div class="stat-item">
+              <span class="stat-value" id="stat-extracted">0</span>
+              <span class="stat-label">Candidates Extracted</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-value" id="stat-resolved">0</span>
+              <span class="stat-label">Places Resolved</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-value" id="stat-failed">0</span>
+              <span class="stat-label">Resolutions Failed</span>
+            </div>
+          </div>
+          <div class="error-banner hidden" id="error-banner">
+            <span class="error-icon">⚠️</span>
+            <span class="error-text" id="error-text">An error occurred during extraction.</span>
+          </div>
+        </div>
+        <div class="status-actions">
+          <button id="view-review-button" class="btn btn-secondary hidden">Go to Review Table</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: Review Table -->
+    <section role="tabpanel" id="panel-review" aria-labelledby="tab-review" class="panel" hidden>
+      <div class="panel-header-actions">
+        <div class="panel-header">
+          <h2>Review Extraction Drafts</h2>
+          <p class="panel-desc">Modify resolved place fields inline. Green borders represent edits. Approving downloads the finalized contract and clears session storage.</p>
+        </div>
+        <div class="action-buttons">
+          <button id="suggest-rules-button" class="btn btn-accent" disabled>
+            Suggest rules from my edits
+          </button>
+          <button id="approve-button" class="btn btn-success" disabled>
+            Approve & Download JSON
+          </button>
+        </div>
+      </div>
+
+      <div id="skipped-rules-notice" class="notice notice-warning hidden" role="alert"></div>
+
+      <div class="card review-card">
+        <div class="session-info-bar">
+          <span class="info-tag"><strong>Job ID:</strong> <span id="info-job-id">None</span></span>
+          <span class="info-tag"><strong>Session ID:</strong> <span id="info-session-id">None</span></span>
+          <span class="info-tag"><strong>Draft Count:</strong> <span id="info-draft-count">0</span></span>
+        </div>
+        
+        <div class="table-wrapper">
+          <table id="review-table">
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Category Hint</th>
+                <th scope="col">Keywords</th>
+                <th scope="col">User Comment</th>
+                <th scope="col">Resolved Name</th>
+                <th scope="col">Address</th>
+                <th scope="col">Latitude</th>
+                <th scope="col">Longitude</th>
+                <th scope="col">Place ID</th>
+                <th scope="col">Confidence</th>
+              </tr>
+            </thead>
+            <tbody id="review-table-body">
+              <tr>
+                <td colspan="10" class="table-placeholder">No active review session. Upload a file first.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Extraction Rules -->
+    <section role="tabpanel" id="panel-rules" aria-labelledby="tab-rules" class="panel" hidden>
+      <div class="rules-layout">
+        <!-- Rule List column -->
+        <div class="rules-list-column">
+          <div class="panel-header-actions">
+            <div class="panel-header">
+              <h2>Active & Suggested Rules</h2>
+              <p class="panel-desc">Manage extraction rules. Approved rules are used upstream to guide extraction and tag candidates.</p>
+            </div>
+            <div class="filter-group">
+              <label for="rules-filter-select" class="sr-only">Filter by Status</label>
+              <select id="rules-filter-select" class="form-control form-control-sm">
+                <option value="">All Statuses</option>
+                <option value="pending">Pending Suggestions</option>
+                <option value="approved">Approved Rules</option>
+                <option value="rejected">Rejected Rules</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="card rules-card">
+            <div class="table-wrapper">
+              <table id="rules-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Status</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Pattern</th>
+                    <th scope="col">Field</th>
+                    <th scope="col">Action</th>
+                    <th scope="col">Value</th>
+                    <th scope="col">Source</th>
+                    <th scope="col">Rationale</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="rules-table-body">
+                  <tr>
+                    <td colspan="9" class="table-placeholder">Loading rules...</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Add Rule form column -->
+        <div class="rules-form-column">
+          <div class="card add-rule-card">
+            <h3 class="card-title">Add Custom Rule</h3>
+            <form id="add-rule-form">
+              <div class="form-group">
+                <label for="rule-type-select" class="form-label">Rule Type</label>
+                <select id="rule-type-select" class="form-control" required>
+                  <option value="keyword">Keyword</option>
+                  <option value="regex">Regular Expression</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="rule-pattern-input" class="form-label">Match Pattern</label>
+                <input type="text" id="rule-pattern-input" class="form-control" placeholder="e.g. vegan, (?i)\bburger\b" required autocomplete="off">
+                <small class="form-help">Text pattern to search for in message transcripts.</small>
+              </div>
+
+              <div class="form-group">
+                <label for="rule-action-select" class="form-label">Rule Action</label>
+                <select id="rule-action-select" class="form-control" required>
+                  <option value="set_category">Set Category Hint (set_category)</option>
+                  <option value="add_keyword">Add Keyword (add_keyword)</option>
+                  <option value="boost_confidence">Boost Confidence (boost_confidence)</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="rule-field-select" class="form-label">Target Field</label>
+                <select id="rule-field-select" class="form-control" disabled>
+                  <option value="category_hint" selected>category_hint</option>
+                  <option value="keywords">keywords</option>
+                  <option value="resolution_confidence">resolution_confidence</option>
+                </select>
+                <small class="form-help">Target field is locked to match the chosen action pairing.</small>
+              </div>
+
+              <div class="form-group" id="rule-value-group">
+                <label for="rule-value-input" class="form-label" id="rule-value-label">Rule Value</label>
+                <input type="text" id="rule-value-input" class="form-control" placeholder="e.g. Restaurant" required autocomplete="off">
+                <small class="form-help" id="rule-value-help">Value applied when action triggers.</small>
+              </div>
+
+              <button type="submit" class="btn btn-primary btn-block">Add Approved Rule</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast-container" class="toast-container"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

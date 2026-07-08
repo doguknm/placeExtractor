@@ -1,0 +1,10 @@
+﻿__pycache__/
+*.pyc
+.venv/
+.env
+*.egg-info/
+tests/fixtures/real/
+service/data/*.db
+service/data/*.db-*
+service/data/uploads/
+

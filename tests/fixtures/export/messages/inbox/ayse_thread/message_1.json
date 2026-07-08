@@ -1,0 +1,32 @@
+{
+  "participants": [
+    {
+      "name": "Ay\u00c5\u009fe"
+    },
+    {
+      "name": "Do\u00c4\u009fukan"
+    }
+  ],
+  "messages": [
+    {
+      "sender_name": "Do\u00c4\u009fukan",
+      "timestamp_ms": 1750000200000,
+      "content": "Walter's Coffee Roastery deniyor san\u00c4\u00b1r\u00c4\u00b1m"
+    },
+    {
+      "sender_name": "Do\u00c4\u009fukan",
+      "timestamp_ms": 1750000100000,
+      "content": "ok"
+    },
+    {
+      "sender_name": "Ay\u00c5\u009fe",
+      "timestamp_ms": 1750000000000,
+      "content": "Buray\u00c4\u00b1 kesin gidelim, \u00c3\u00a7ok g\u00c3\u00bczel g\u00c3\u00b6z\u00c3\u00bck\u00c3\u00bcyor",
+      "share": {
+        "link": "https://www.instagram.com/reel/ABC123/",
+        "share_text": "Kad\u00c4\u00b1k\u00c3\u00b6y'de harika bir kahveci"
+      }
+    }
+  ],
+  "title": "Ay\u00c5\u009fe"
+}
