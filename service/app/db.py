@@ -33,6 +33,25 @@ def init_review_schema(engine: Engine) -> None:
     """Apply the v1 review-tooling schema."""
 
     SQLModel.metadata.create_all(engine)
+    _migrate_review_drafts_columns(engine)
+
+
+def _migrate_review_drafts_columns(engine: Engine) -> None:
+    """Additive, idempotent: adds included/deleted_at to a pre-existing
+    review_drafts table. No-op on a fresh database (create_all already
+    included these columns)."""
+
+    inspector = inspect(engine)
+    if "review_drafts" not in inspector.get_table_names():
+        return
+    existing = {col["name"] for col in inspector.get_columns("review_drafts")}
+    with engine.begin() as connection:
+        if "included" not in existing:
+            connection.execute(
+                text("ALTER TABLE review_drafts ADD COLUMN included INTEGER NOT NULL DEFAULT 1")
+            )
+        if "deleted_at" not in existing:
+            connection.execute(text("ALTER TABLE review_drafts ADD COLUMN deleted_at TEXT"))
 
 
 def drop_review_schema(engine: Engine) -> None:

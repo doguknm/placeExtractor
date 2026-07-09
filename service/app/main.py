@@ -53,9 +53,20 @@ ACTION_FIELD = {
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$")
 
 
+_ACCEPTED_UPLOAD_SUFFIXES = (".zip", ".html", ".htm", ".md")
+
+
 class ReviewEditRequest(BaseModel):
     field: str
     value: Any
+
+
+class ReviewIncludedRequest(BaseModel):
+    included: bool
+
+
+class BulkDeleteRequest(BaseModel):
+    draft_ids: list[str]
 
 
 class ManualRuleRequest(BaseModel):
@@ -109,8 +120,11 @@ def create_app(
         session: Session = Depends(get_session),
     ):
         filename = file.filename or "export.zip"
-        if not filename.lower().endswith(".zip"):
-            raise HTTPException(status_code=400, detail="Only .zip Instagram exports are accepted.")
+        if not filename.lower().endswith(_ACCEPTED_UPLOAD_SUFFIXES):
+            raise HTTPException(
+                status_code=400,
+                detail="Only .zip Instagram exports or single .html/.htm/.md DM export files are accepted.",
+            )
 
         upload_path = _save_upload(file, settings)
         now = utc_now_iso()
@@ -158,7 +172,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="No review session for job.")
         drafts = session.exec(
             select(ReviewDraft)
-            .where(ReviewDraft.session_id == review_session.id)
+            .where(ReviewDraft.session_id == review_session.id, ReviewDraft.deleted_at == None)  # noqa: E711
             .order_by(ReviewDraft.candidate_index)
         ).all()
         return {
@@ -175,15 +189,7 @@ def create_app(
     ):
         if request.field not in EDITABLE_FIELDS:
             raise HTTPException(status_code=400, detail="Unknown or non-editable field.")
-        job = session.get(Job, job_id)
-        if job is None:
-            raise HTTPException(status_code=404, detail="Unknown job.")
-        draft = session.get(ReviewDraft, draft_id)
-        if draft is None:
-            raise HTTPException(status_code=404, detail="Unknown draft.")
-        review_session = session.get(ReviewSession, draft.session_id)
-        if review_session is None or review_session.job_id != job_id:
-            raise HTTPException(status_code=404, detail="Unknown draft.")
+        draft, review_session = _get_draft_or_404(session, job_id, draft_id)
         if review_session.status == "approved":
             raise HTTPException(status_code=409, detail="Session is already approved.")
 
@@ -210,6 +216,66 @@ def create_app(
         session.add(draft)
         session.commit()
         return {"draft_id": draft.id, "updated_field": request.field, "new_value": request.value}
+
+    @app.patch("/jobs/{job_id}/review/{draft_id}/included")
+    def patch_review_included(
+        job_id: str,
+        draft_id: str,
+        request: ReviewIncludedRequest,
+        session: Session = Depends(get_session),
+    ):
+        draft, review_session = _get_draft_or_404(session, job_id, draft_id)
+        if review_session.status == "approved":
+            raise HTTPException(status_code=409, detail="Session is already approved.")
+        draft.included = request.included
+        draft.updated_at = utc_now_iso()
+        session.add(draft)
+        session.commit()
+        return {"draft_id": draft.id, "included": draft.included}
+
+    @app.delete("/jobs/{job_id}/review/{draft_id}")
+    def delete_review_draft(job_id: str, draft_id: str, session: Session = Depends(get_session)):
+        draft, review_session = _get_draft_or_404(session, job_id, draft_id)
+        if review_session.status == "approved":
+            raise HTTPException(status_code=409, detail="Session is already approved.")
+        if draft.deleted_at is None:
+            draft.deleted_at = utc_now_iso()
+            draft.updated_at = draft.deleted_at
+            session.add(draft)
+            session.commit()
+        return {"draft_id": draft.id, "deleted_at": draft.deleted_at}
+
+    @app.post("/jobs/{job_id}/review/bulk-delete")
+    def bulk_delete_review_drafts(
+        job_id: str,
+        request: BulkDeleteRequest,
+        session: Session = Depends(get_session),
+    ):
+        if not request.draft_ids:
+            raise HTTPException(status_code=400, detail="draft_ids must not be empty.")
+        job = session.get(Job, job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Unknown job.")
+        review_session = session.exec(
+            select(ReviewSession).where(ReviewSession.job_id == job_id)
+        ).first()
+        if review_session is None:
+            raise HTTPException(status_code=404, detail="No review session for job.")
+        if review_session.status == "approved":
+            raise HTTPException(status_code=409, detail="Session is already approved.")
+
+        now = utc_now_iso()
+        changed_ids: list[str] = []
+        for draft_id in request.draft_ids:
+            draft = session.get(ReviewDraft, draft_id)
+            if draft is None or draft.session_id != review_session.id or draft.deleted_at is not None:
+                continue
+            draft.deleted_at = now
+            draft.updated_at = now
+            session.add(draft)
+            changed_ids.append(draft.id)
+        session.commit()
+        return {"deleted_at": now, "draft_ids": changed_ids}
 
     @app.post("/jobs/{job_id}/approve")
     def approve_job(job_id: str, session: Session = Depends(get_session)):
@@ -484,10 +550,29 @@ def _validate_rule_fields(rule_type: str, pattern: str, field: str, action: str)
             raise HTTPException(status_code=400, detail=f"Invalid regex: {exc}") from exc
 
 
+def _get_draft_or_404(
+    session: Session, job_id: str, draft_id: str
+) -> tuple[ReviewDraft, ReviewSession]:
+    job = session.get(Job, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Unknown job.")
+    draft = session.get(ReviewDraft, draft_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="Unknown draft.")
+    review_session = session.get(ReviewSession, draft.session_id)
+    if review_session is None or review_session.job_id != job_id:
+        raise HTTPException(status_code=404, detail="Unknown draft.")
+    return draft, review_session
+
+
 def _places_for_session(session: Session, session_id: str) -> list[ResolvedPlace]:
     drafts = session.exec(
         select(ReviewDraft)
-        .where(ReviewDraft.session_id == session_id)
+        .where(
+            ReviewDraft.session_id == session_id,
+            ReviewDraft.included == True,  # noqa: E712
+            ReviewDraft.deleted_at == None,  # noqa: E711
+        )
         .order_by(ReviewDraft.candidate_index)
     ).all()
     return [ResolvedPlace.model_validate_json(draft.current_json) for draft in drafts]
@@ -511,6 +596,8 @@ def _draft_response(draft: ReviewDraft) -> dict[str, Any]:
         "candidate_index": draft.candidate_index,
         "original": json.loads(draft.original_json),
         "current": json.loads(draft.current_json),
+        "included": draft.included,
+        "deleted_at": draft.deleted_at,
         "created_at": draft.created_at,
         "updated_at": draft.updated_at,
     }

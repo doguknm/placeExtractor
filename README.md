@@ -2,7 +2,7 @@
 
 Reusable system that turns a social-media message-history export (Instagram DM export first) into structured, canonical **place records** that any host project can store and build on — recommendations, trip planning, search.
 
-**Status: core library + review service implemented**, including HTML DM-export ingestion and public caption fetching (`Plans/instagram-dm-place-extraction/`). Pending: smoke test against a real HTML export. Original plan: `Plans/instagram-export-ingestion.md`.
+**Status: core library + review service implemented**, including HTML/Markdown DM-export ingestion, public caption fetching (`Plans/instagram-dm-place-extraction/`), and review-table list management — filter/sort/search, per-row include/delete, bulk delete (`Plans/review-list-management/`). Smoke-tested end-to-end against a real 830-message DM export: 134 candidates extracted, 117 resolved (100% resolution rate). Original plan: `Plans/instagram-export-ingestion.md`.
 
 ## Usage
 
@@ -10,9 +10,11 @@ Reusable system that turns a social-media message-history export (Instagram DM e
 pip install -e .            # or add as a dependency in the host project
 # env: ANTHROPIC_API_KEY, GOOGLE_PLACES_API_KEY (or a .env file)
 
-# CLI — accepts a JSON export (zip/dir) or a single official HTML message file
+# CLI — accepts a JSON export (zip/dir), a single official HTML message file,
+# or a single Markdown-converted DM transcript
 python -m place_extractor path/to/instagram-export.zip --city Istanbul --out result.json
 python -m place_extractor path/to/message_1.html --seen-links seen.json
+python -m place_extractor path/to/aysemMessages.md --seen-links seen.json
 
 # Library
 from place_extractor import run
@@ -24,7 +26,9 @@ examined ones back to the file (the file is plain JSON, owned by you — the lib
 stays stateless). Within a run, results are deduplicated by Google `place_id`, so two
 different links pointing at the same place produce one record. Shared public post captions
 are fetched anonymously via oEmbed to enrich extraction (ADR 0005); fetch failures are
-non-fatal and the run falls back to export text.
+non-fatal and the run falls back to export text. Expect a small fraction (~5% in testing,
+mostly 400/403 responses) of anonymous oEmbed calls to fail under sequential load —
+by design, this never aborts the run.
 
 ### LLM provider choice
 
@@ -53,6 +57,12 @@ pytest                        # unit + integration + browser E2E
 python -m uvicorn service.app.main:app --port 8000
 # open http://localhost:8000 — Upload/Status, Review Drafts, and Extraction Rules tabs
 ```
+
+Upload accepts `.zip`, `.html`/`.htm`, or `.md` export files. The Review Drafts table
+supports free-text search, click-to-sort columns, a per-row checkbox (checked = included
+in the approved export), a per-row delete icon, and a "Delete Checked Rows" bulk action.
+Deleted rows are soft-deleted (recoverable for 24h, then hard-purged) — never silently
+lost, but also never left in the export.
 
 The service keeps a local SQLite store strictly for review-tooling data (jobs, review
 sessions, edit history, rules) per the ADR 0003 addendum; the approved batch is handed

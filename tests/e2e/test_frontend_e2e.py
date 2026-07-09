@@ -61,6 +61,14 @@ def _place(name: str, *, place_id: str | None, comment: str) -> ResolvedPlace:
 def _fake_runner(export_path, city_hint=None, rules=None, **kwargs) -> ExtractionResult:
     if city_hint == "FAIL":
         raise RuntimeError("forced pipeline failure for E2E")
+    if city_hint == "THREE":
+        return ExtractionResult(
+            places=[
+                _place("Walter's Coffee Roastery", place_id="ChIJ1", comment="Kadıköy'de çok güzel"),
+                _place("Gizli Bahçe", place_id=None, comment="sup board kiralanıyor"),
+                _place("Ada Kahve", place_id="ChIJ3", comment="sakin bir kose"),
+            ]
+        )
     return ExtractionResult(
         places=[
             _place("Walter's Coffee Roastery", place_id="ChIJ1", comment="Kadıköy'de çok güzel"),
@@ -183,6 +191,100 @@ def test_upload_review_edit_suggest_and_approve_flow(server_url, page):
     page.click("#tab-review")
     expect(page.locator("#review-table-body")).to_contain_text("No active review session")
     assert page.evaluate("localStorage.getItem('place_extractor_job_id')") is None
+
+
+def test_search_filters_rows_and_column_sort_reorders(server_url, page):
+    _upload_and_wait(page, server_url, city_hint="THREE")
+    expect(page.locator("#status-label")).to_have_text("Succeeded", timeout=15_000)
+    page.click("#view-review-button")
+    expect(page.locator("#review-table-body tr")).to_have_count(3)
+
+    # AC1: search filters to the row(s) whose user_comment matches
+    page.fill("#review-search-input", "sakin bir kose")
+    expect(page.locator("#review-table-body tr")).to_have_count(1)
+    expect(page.locator("#review-table-body")).to_contain_text("Ada Kahve")
+
+    page.fill("#review-search-input", "")
+    expect(page.locator("#review-table-body tr")).to_have_count(3)
+
+    # AC1: clicking the Name header sorts ascending, clicking again reverses
+    name_header = page.locator('th[data-sort-key="candidate.name"]')
+    name_header.click()
+    expect(name_header).to_have_attribute("aria-sort", "ascending")
+    first_cell = page.locator('td[data-field="candidate.name"]').first
+    expect(first_cell).to_have_text("Ada Kahve")
+
+    name_header.click()
+    expect(name_header).to_have_attribute("aria-sort", "descending")
+    expect(page.locator('td[data-field="candidate.name"]').first).to_have_text("Walter's Coffee Roastery")
+
+
+def test_include_checkbox_persists_and_bulk_delete_removes_checked_rows(server_url, page):
+    _upload_and_wait(page, server_url, city_hint="THREE")
+    expect(page.locator("#status-label")).to_have_text("Succeeded", timeout=15_000)
+    page.click("#view-review-button")
+    rows = page.locator("#review-table-body tr")
+    expect(rows).to_have_count(3)
+
+    # AC2: unchecking a row persists (PATCH) and survives a reload
+    first_checkbox = rows.nth(0).locator('input[type="checkbox"]')
+    first_checkbox.uncheck()
+    expect(page.locator(".toast-success").last).to_be_visible(timeout=10_000)
+    page.reload()
+    expect(page.locator("#panel-review")).to_be_visible(timeout=10_000)
+    expect(page.locator("#review-table-body tr").nth(0).locator('input[type="checkbox"]')).not_to_be_checked()
+
+    # AC4: bulk-delete button disabled with zero checked; enabled otherwise.
+    # Row 0 is unchecked from above; rows 1 and 2 remain checked.
+    bulk_button = page.locator("#bulk-delete-button")
+    expect(bulk_button).to_be_enabled()
+
+    page.on("dialog", lambda dialog: dialog.accept())
+    bulk_button.click()
+    expect(page.locator("#review-table-body tr")).to_have_count(1, timeout=10_000)
+    # The unchecked row (never included in the bulk request) is the one that remains.
+    expect(bulk_button).to_be_disabled()
+
+
+def test_delete_icon_confirm_and_cancel(server_url, page):
+    _upload_and_wait(page, server_url)
+    expect(page.locator("#status-label")).to_have_text("Succeeded", timeout=15_000)
+    page.click("#view-review-button")
+    expect(page.locator("#review-table-body tr")).to_have_count(2)
+
+    # Cancelling the confirm dialog leaves the row untouched.
+    def dismiss(dialog):
+        dialog.dismiss()
+
+    page.on("dialog", dismiss)
+    page.locator(".btn-icon-delete").first.click()
+    expect(page.locator("#review-table-body tr")).to_have_count(2)
+    page.remove_listener("dialog", dismiss)
+
+    # Accepting removes exactly that row.
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.locator(".btn-icon-delete").first.click()
+    expect(page.locator("#review-table-body tr")).to_have_count(1, timeout=10_000)
+
+
+def test_ingest_accepts_html_single_file(server_url, page):
+    page.goto(server_url)
+    page.set_input_files(
+        "#file-input",
+        files=[{"name": "message_1.html", "mimeType": "text/html", "buffer": b"<html></html>"}],
+    )
+    page.click("#upload-button")
+    expect(page.locator("#status-label")).to_have_text("Succeeded", timeout=15_000)
+
+
+def test_ingest_accepts_md_single_file(server_url, page):
+    page.goto(server_url)
+    page.set_input_files(
+        "#file-input",
+        files=[{"name": "aysemMessages.md", "mimeType": "text/markdown", "buffer": b"# hi\n"}],
+    )
+    page.click("#upload-button")
+    expect(page.locator("#status-label")).to_have_text("Succeeded", timeout=15_000)
 
 
 def test_failed_job_shows_error_banner_not_blank_screen(server_url, page):

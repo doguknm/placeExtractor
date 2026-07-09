@@ -47,6 +47,8 @@ class ReviewDraft(SQLModel, table=True):
     candidate_index: int
     original_json: str
     current_json: str
+    included: bool = Field(default=True, nullable=False)
+    deleted_at: str | None = Field(default=None, nullable=True)
     created_at: str
     updated_at: str
 

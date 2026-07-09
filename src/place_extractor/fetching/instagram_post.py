@@ -6,6 +6,10 @@ import httpx
 from ..config import Settings
 from ..models import StageError
 
+# oEmbed's response schema has no location-tag field (verified against real
+# tagged posts) — a place's location, when present, must come from caption
+# text alone. Capturing the structured tag needs an authenticated Graph API
+# call, out of ADR 0005's unauthenticated-only scope.
 OEMBED_URL = "https://www.instagram.com/api/v1/oembed/"
 _META_RE = re.compile(
     r'<meta\s+(?:property|name)=["\'](?:og:description|description)["\']\s+content=["\']([^"\']+)["\']',

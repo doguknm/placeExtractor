@@ -1,6 +1,6 @@
 # Architecture
 
-**Status: core library implemented** (`src/place_extractor/`), including HTML-DM ingestion and public caption fetching (`Plans/instagram-dm-place-extraction/`); the optional service wrapper exists as the review tool (`service/`, see `Plans/review-frontend-rules/`). Source of truth for original scope and stages: `Plans/instagram-export-ingestion.md`.
+**Status: core library implemented** (`src/place_extractor/`), including HTML/Markdown DM ingestion and public caption fetching (`Plans/instagram-dm-place-extraction/`); the optional service wrapper exists as the review tool (`service/`, see `Plans/review-frontend-rules/` and `Plans/review-list-management/` for its list-management features — search/sort/filter, include/delete). Source of truth for original scope and stages: `Plans/instagram-export-ingestion.md`.
 
 ## System boundaries
 
@@ -12,8 +12,8 @@ placeExtractor is a **stateless transformation system**: file in, structured rec
 │  parsers/           fetching/          extraction/        resolution/       │
 │  MessageParser ──►  PostFetcher   ──►  LLMExtractor  ──►  PlaceResolver ──► │
 │  (instagram_json,   (instagram_post:   (Claude,           (google_places,   │
-│   instagram_html)    public oEmbed      pluggable)         pluggable)       │
-│                      captions, ADR 5)                          │            │
+│   instagram_html,    public oEmbed      pluggable)         pluggable)       │
+│   instagram_md)      captions, ADR 5)                          │            │
 │                          pipeline.py orchestrates              ▼ models     │
 │      dedup: seen_links skip before fetch; place_id      ExtractionResult    │
 │      dedup after resolve (stateless, caller-owned)                          │

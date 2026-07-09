@@ -45,6 +45,70 @@ def test_drop_review_schema_restores_empty_database(tmp_path):
     assert inspect(engine).get_table_names() == []
 
 
+def test_fresh_database_has_included_and_deleted_at_columns(tmp_path):
+    engine = create_review_engine(tmp_path / "review.db")
+
+    init_review_schema(engine)
+
+    columns = {col["name"] for col in inspect(engine).get_columns("review_drafts")}
+    assert {"included", "deleted_at"}.issubset(columns)
+
+
+def test_migration_adds_columns_to_pre_existing_review_drafts_table(tmp_path):
+    engine = create_review_engine(tmp_path / "review.db")
+    init_review_schema(engine)
+    now = datetime(2026, 7, 8, 12, 0, tzinfo=UTC).isoformat()
+    with Session(engine) as session:
+        session.add(
+            Job(
+                id="job-1",
+                export_filename="job-1.zip",
+                city_hint=None,
+                status="succeeded",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.add(ReviewSession(id="session-1", job_id="job-1", status="open", created_at=now))
+        session.add(
+            ReviewDraft(
+                id="draft-1",
+                session_id="session-1",
+                candidate_index=0,
+                original_json="{}",
+                current_json="{}",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        session.commit()
+
+    # Simulate a pre-feature database: drop the new columns, keeping the row.
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE review_drafts DROP COLUMN included"))
+        connection.execute(text("ALTER TABLE review_drafts DROP COLUMN deleted_at"))
+
+    init_review_schema(engine)  # re-run migration, as happens on every service startup
+
+    columns = {col["name"] for col in inspect(engine).get_columns("review_drafts")}
+    assert {"included", "deleted_at"}.issubset(columns)
+    with Session(engine) as session:
+        draft = session.get(ReviewDraft, "draft-1")
+        assert draft.included is True
+        assert draft.deleted_at is None
+        assert draft.original_json == "{}"
+
+
+def test_migration_is_a_no_op_when_columns_already_exist(tmp_path):
+    engine = create_review_engine(tmp_path / "review.db")
+    init_review_schema(engine)
+
+    init_review_schema(engine)  # second run must not raise (duplicate column error)
+
+    columns = {col["name"] for col in inspect(engine).get_columns("review_drafts")}
+    assert {"included", "deleted_at"}.issubset(columns)
+
+
 def test_cleanup_preserves_rules_and_respects_ttl_boundaries(tmp_path):
     engine = create_review_engine(tmp_path / "review.db")
     init_review_schema(engine)
@@ -116,6 +180,63 @@ def test_cleanup_preserves_rules_and_respects_ttl_boundaries(tmp_path):
 
         assert session.get(ReviewSession, "approved-fresh-session") is not None
         assert session.get(Job, "abandoned-fresh-job") is not None
+
+
+def test_cleanup_hard_purges_soft_deleted_drafts_past_ttl_without_touching_session(tmp_path):
+    engine = create_review_engine(tmp_path / "review.db")
+    init_review_schema(engine)
+    now = datetime(2026, 7, 8, 12, 0, tzinfo=UTC)
+
+    with Session(engine) as session:
+        _add_job_tree(
+            session,
+            job_id="job-1",
+            session_id="session-1",
+            draft_id="draft-expired",
+            job_created_at=now - timedelta(hours=1),
+            session_status="open",
+        )
+        session.add(
+            ReviewDraft(
+                id="draft-fresh",
+                session_id="session-1",
+                candidate_index=1,
+                original_json="{}",
+                current_json="{}",
+                deleted_at=(now - timedelta(hours=23)).isoformat(),
+                created_at=now.isoformat(),
+                updated_at=now.isoformat(),
+            )
+        )
+        session.add(
+            ReviewDraft(
+                id="draft-not-deleted",
+                session_id="session-1",
+                candidate_index=2,
+                original_json="{}",
+                current_json="{}",
+                created_at=now.isoformat(),
+                updated_at=now.isoformat(),
+            )
+        )
+        session.commit()
+
+        draft = session.get(ReviewDraft, "draft-expired")
+        draft.deleted_at = (now - timedelta(hours=25)).isoformat()
+        session.add(draft)
+        session.commit()
+
+        purge_expired_review_tooling_rows(session, now=now)
+
+        assert session.get(ReviewDraft, "draft-expired") is None
+        assert session.exec(
+            select(EditHistory).where(EditHistory.draft_id == "draft-expired")
+        ).all() == []
+        assert session.get(ReviewDraft, "draft-fresh") is not None
+        assert session.get(ReviewDraft, "draft-not-deleted") is not None
+        # The soft-delete sweep must not remove the parent session/job.
+        assert session.get(ReviewSession, "session-1") is not None
+        assert session.get(Job, "job-1") is not None
 
 
 def _add_job_tree(

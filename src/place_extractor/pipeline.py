@@ -11,6 +11,7 @@ from .models import ExtractionResult, ResolvedPlace, RunStats, StageError
 from .parsers.base import MessageParser
 from .parsers.instagram_html import InstagramHtmlParser
 from .parsers.instagram_json import InstagramJsonParser
+from .parsers.instagram_md import InstagramMdParser
 from .resolution.base import PlaceResolver
 from .resolution.google_places import GooglePlacesResolver
 from .tagging import TaggingRule, apply_rules, build_rule_hints
@@ -81,8 +82,11 @@ def run(
 
 
 def _parser_for(export_path: Path) -> MessageParser:
-    if Path(export_path).suffix.lower() in {".html", ".htm"}:
+    suffix = Path(export_path).suffix.lower()
+    if suffix in {".html", ".htm"}:
         return InstagramHtmlParser()
+    if suffix == ".md":
+        return InstagramMdParser()
     return InstagramJsonParser()
 
 

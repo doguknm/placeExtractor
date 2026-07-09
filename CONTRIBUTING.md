@@ -12,7 +12,7 @@ playwright install chromium   # once, for the browser E2E tests
 
 ```bash
 pytest            # all tests are offline: LLM, Places, and caption-fetch calls are mocked
-ruff check src tests
+ruff check .      # matches CI — covers src/, tests/, and service/
 ```
 
 Never commit real Instagram exports — synthetic fixtures only (`tests/fixtures/`).

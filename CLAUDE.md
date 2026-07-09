@@ -22,5 +22,10 @@ placeExtractor â€” reusable library (+ optional FastAPI service) that parse
 2. **`Instagram export mojibake (Turkish characters broken)`**
    - **Symptoms:** Parsed messages show `ÃƒÂ§`, `Ã„Å¸`, `Ã…` instead of `Ã§`, `ÄŸ`, `ÅŸ`; place names fail resolution.
    - **Root cause:** Instagram's JSON export writes UTF-8 bytes escaped as latin-1 code points.
-   - **Fix/check:** Re-decode every string field: `s.encode('latin-1').decode('utf-8')`, with a safe fallback when re-encoding fails. Fixture tests in `tests/` must include Turkish text. Applies to the **JSON export only**: the official HTML export is plain UTF-8 and `InstagramHtmlParser` must not apply this transform (verified 2026-07-08).
+   - **Fix/check:** Re-decode every string field: `s.encode('latin-1').decode('utf-8')`, with a safe fallback when re-encoding fails. Fixture tests in `tests/` must include Turkish text. Applies to the **JSON export only**: the official HTML export and the Markdown-converted export are both plain UTF-8; neither `InstagramHtmlParser` nor `InstagramMdParser` applies this transform (verified 2026-07-08).
+
+3. **`review_drafts` queries must filter deleted_at (and often included)`**
+   - **Symptoms:** A new query against `ReviewDraft` returns rows the user already deleted from the review UI, or double-counts a row that was soft-deleted, in stats/exports/rule-suggestion input.
+   - **Root cause:** `review_drafts` uses soft delete (`deleted_at` timestamp, row stays in SQLite for a 24h TTL grace period — see `SOFT_DELETE_TTL` in `service/app/cleanup.py`) plus a separate `included` export-inclusion flag. Any query written against this table before 2026-07-08 (or written by someone unaware of this) has neither filter.
+   - **Fix/check:** Every read of `review_drafts` for review/export/stats purposes must add `.where(ReviewDraft.deleted_at == None)`; anything feeding the approved export or stats must additionally add `.where(ReviewDraft.included == True)`. `POST /rules/suggest`'s query is a known, deliberately-left gap (Rules tab was out of scope for the feature that added these columns) — do not assume it's already filtered.
 

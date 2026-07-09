@@ -99,6 +99,20 @@ def test_ingest_rejects_non_zip_and_oversized_upload(tmp_path):
         assert too_large.status_code == 413
 
 
+def test_ingest_accepts_html_and_md_uploads(tmp_path):
+    client, _engine = _client(tmp_path)
+    with client:
+        for filename, content_type in (
+            ("message_1.html", "text/html"),
+            ("aysemMessages.md", "text/markdown"),
+        ):
+            response = client.post(
+                "/ingest",
+                files={"file": (filename, b"fake export content", content_type)},
+            )
+            assert response.status_code == 201, filename
+
+
 def test_ingest_job_review_edit_and_approve_flow(tmp_path):
     seen_rules = []
 
@@ -163,6 +177,176 @@ def test_ingest_job_review_edit_and_approve_flow(tmp_path):
 
         second_approval = client.post(f"/jobs/{job_id}/approve")
         assert second_approval.status_code == 409
+
+
+def test_patch_included_excludes_draft_from_approve_and_stats(tmp_path):
+    def runner(export_path, city_hint=None, rules=None):
+        return ExtractionResult(places=[_place("Walter's Coffee"), _place("New Place")])
+
+    client, _engine = _client(tmp_path, runner=runner)
+    with client:
+        ingest = client.post(
+            "/ingest", files={"file": ("export.zip", b"fake zip", "application/zip")}
+        )
+        job_id = ingest.json()["job_id"]
+        review = client.get(f"/jobs/{job_id}/review").json()
+        draft_ids = [draft["id"] for draft in review["drafts"]]
+        assert all(draft["included"] is True for draft in review["drafts"])
+
+        toggled = client.patch(
+            f"/jobs/{job_id}/review/{draft_ids[0]}/included", json={"included": False}
+        )
+        assert toggled.status_code == 200
+        assert toggled.json() == {"draft_id": draft_ids[0], "included": False}
+
+        review_after = client.get(f"/jobs/{job_id}/review").json()
+        by_id = {draft["id"]: draft for draft in review_after["drafts"]}
+        assert by_id[draft_ids[0]]["included"] is False
+        assert by_id[draft_ids[1]]["included"] is True
+
+        approved = client.post(f"/jobs/{job_id}/approve")
+        assert approved.status_code == 200
+        body = approved.json()
+        assert [p["resolved_name"] for p in body["places"]] == ["New Place"]
+        assert body["stats"]["candidates_extracted"] == 1
+
+
+def test_patch_included_toggle_does_not_create_edit_history(tmp_path):
+    client, engine = _client(tmp_path)
+    with client:
+        ingest = client.post(
+            "/ingest", files={"file": ("export.zip", b"fake zip", "application/zip")}
+        )
+        job_id = ingest.json()["job_id"]
+        draft_id = client.get(f"/jobs/{job_id}/review").json()["drafts"][0]["id"]
+
+        client.patch(f"/jobs/{job_id}/review/{draft_id}/included", json={"included": False})
+
+        with Session(engine) as session:
+            assert session.exec(
+                select(EditHistory).where(EditHistory.draft_id == draft_id)
+            ).all() == []
+
+
+def test_delete_review_draft_soft_deletes_row_still_in_database(tmp_path):
+    client, engine = _client(tmp_path)
+    with client:
+        ingest = client.post(
+            "/ingest", files={"file": ("export.zip", b"fake zip", "application/zip")}
+        )
+        job_id = ingest.json()["job_id"]
+        draft_id = client.get(f"/jobs/{job_id}/review").json()["drafts"][0]["id"]
+
+        client.delete(f"/jobs/{job_id}/review/{draft_id}")
+
+        from service.app.models import ReviewDraft
+
+        with Session(engine) as session:
+            draft = session.get(ReviewDraft, draft_id)
+            assert draft is not None  # soft delete: row still exists
+            assert draft.deleted_at is not None
+            assert draft.original_json  # data untouched
+
+
+def test_patch_included_rejects_after_approval(tmp_path):
+    client, _engine = _client(tmp_path)
+    with client:
+        ingest = client.post(
+            "/ingest", files={"file": ("export.zip", b"fake zip", "application/zip")}
+        )
+        job_id = ingest.json()["job_id"]
+        draft_id = client.get(f"/jobs/{job_id}/review").json()["drafts"][0]["id"]
+        client.post(f"/jobs/{job_id}/approve")
+
+        toggled = client.patch(
+            f"/jobs/{job_id}/review/{draft_id}/included", json={"included": False}
+        )
+        assert toggled.status_code == 409
+
+
+def test_delete_review_draft_is_idempotent_and_excluded_everywhere(tmp_path):
+    def runner(export_path, city_hint=None, rules=None):
+        return ExtractionResult(places=[_place("Walter's Coffee"), _place("New Place")])
+
+    client, _engine = _client(tmp_path, runner=runner)
+    with client:
+        ingest = client.post(
+            "/ingest", files={"file": ("export.zip", b"fake zip", "application/zip")}
+        )
+        job_id = ingest.json()["job_id"]
+        review = client.get(f"/jobs/{job_id}/review").json()
+        draft_ids = [draft["id"] for draft in review["drafts"]]
+
+        first_delete = client.delete(f"/jobs/{job_id}/review/{draft_ids[0]}")
+        assert first_delete.status_code == 200
+        deleted_at = first_delete.json()["deleted_at"]
+        assert deleted_at
+
+        second_delete = client.delete(f"/jobs/{job_id}/review/{draft_ids[0]}")
+        assert second_delete.status_code == 200
+        assert second_delete.json()["deleted_at"] == deleted_at
+
+        review_after = client.get(f"/jobs/{job_id}/review").json()
+        assert [draft["id"] for draft in review_after["drafts"]] == [draft_ids[1]]
+
+        approved = client.post(f"/jobs/{job_id}/approve")
+        assert [p["resolved_name"] for p in approved.json()["places"]] == ["New Place"]
+
+
+def test_delete_review_draft_unknown_and_after_approval(tmp_path):
+    client, _engine = _client(tmp_path)
+    with client:
+        ingest = client.post(
+            "/ingest", files={"file": ("export.zip", b"fake zip", "application/zip")}
+        )
+        job_id = ingest.json()["job_id"]
+
+        unknown = client.delete(f"/jobs/{job_id}/review/does-not-exist")
+        assert unknown.status_code == 404
+
+        draft_id = client.get(f"/jobs/{job_id}/review").json()["drafts"][0]["id"]
+        client.post(f"/jobs/{job_id}/approve")
+
+        after_approval = client.delete(f"/jobs/{job_id}/review/{draft_id}")
+        assert after_approval.status_code == 409
+
+
+def test_bulk_delete_only_affects_requested_valid_ids(tmp_path):
+    def runner(export_path, city_hint=None, rules=None):
+        return ExtractionResult(
+            places=[_place("Walter's Coffee"), _place("New Place"), _place("Third Place")]
+        )
+
+    client, _engine = _client(tmp_path, runner=runner)
+    with client:
+        ingest = client.post(
+            "/ingest", files={"file": ("export.zip", b"fake zip", "application/zip")}
+        )
+        job_id = ingest.json()["job_id"]
+        draft_ids = [
+            draft["id"] for draft in client.get(f"/jobs/{job_id}/review").json()["drafts"]
+        ]
+
+        empty = client.post(f"/jobs/{job_id}/review/bulk-delete", json={"draft_ids": []})
+        assert empty.status_code == 400
+
+        bulk = client.post(
+            f"/jobs/{job_id}/review/bulk-delete",
+            json={"draft_ids": [draft_ids[0], draft_ids[1], "unknown-id"]},
+        )
+        assert bulk.status_code == 200
+        assert sorted(bulk.json()["draft_ids"]) == sorted([draft_ids[0], draft_ids[1]])
+
+        # Re-requesting an already-deleted id alongside a fresh one only reports the fresh one.
+        repeat = client.post(
+            f"/jobs/{job_id}/review/bulk-delete",
+            json={"draft_ids": [draft_ids[0], draft_ids[2]]},
+        )
+        assert repeat.status_code == 200
+        assert repeat.json()["draft_ids"] == [draft_ids[2]]
+
+        review_after = client.get(f"/jobs/{job_id}/review").json()
+        assert review_after["drafts"] == []
 
 
 def test_job_failure_is_recorded_without_crashing(tmp_path):

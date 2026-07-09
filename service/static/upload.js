@@ -53,9 +53,12 @@ export function initUpload() {
     clearFileSelection();
   });
 
+  const ACCEPTED_EXTENSIONS = ['.zip', '.html', '.htm', '.md'];
+
   function handleFileSelected(file) {
-    if (!file.name.toLowerCase().endsWith('.zip')) {
-      showToast('Only .zip files are allowed.', 'danger');
+    const name = file.name.toLowerCase();
+    if (!ACCEPTED_EXTENSIONS.some(ext => name.endsWith(ext))) {
+      showToast('Only .zip, .html, .htm, or .md files are allowed.', 'danger');
       clearFileSelection();
       return;
     }
@@ -74,7 +77,7 @@ export function initUpload() {
   uploadButton.addEventListener('click', async () => {
     const file = fileInput.files[0];
     if (!file) {
-      showToast('Please select an Instagram export .zip file first.', 'warning');
+      showToast('Please select an Instagram export file first.', 'warning');
       return;
     }
 

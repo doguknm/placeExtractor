@@ -95,6 +95,51 @@ export async function patchReview(jobId, draftId, field, value) {
 }
 
 /**
+ * Toggles a draft's export-inclusion flag.
+ * @param {string} jobId
+ * @param {string} draftId
+ * @param {boolean} included
+ * @returns {Promise<{draft_id: string, included: boolean}>}
+ */
+export async function patchReviewIncluded(jobId, draftId, included) {
+  return request(`/jobs/${jobId}/review/${draftId}/included`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ included }),
+  });
+}
+
+/**
+ * Soft-deletes a single draft.
+ * @param {string} jobId
+ * @param {string} draftId
+ * @returns {Promise<{draft_id: string, deleted_at: string}>}
+ */
+export async function deleteReviewDraft(jobId, draftId) {
+  return request(`/jobs/${jobId}/review/${draftId}`, {
+    method: 'DELETE',
+  });
+}
+
+/**
+ * Soft-deletes multiple drafts in one call.
+ * @param {string} jobId
+ * @param {string[]} draftIds
+ * @returns {Promise<{deleted_at: string, draft_ids: string[]}>}
+ */
+export async function bulkDeleteReviewDrafts(jobId, draftIds) {
+  return request(`/jobs/${jobId}/review/bulk-delete`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ draft_ids: draftIds }),
+  });
+}
+
+/**
  * Finalizes the review session, returning the ExtractionResult and closing it.
  * @param {string} jobId 
  * @returns {Promise<object>} ExtractionResult contract JSON
