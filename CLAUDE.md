@@ -1,8 +1,12 @@
 ﻿# CLAUDE.md
 
+## AI Tools
+
+NOTEBOOKLM_NOTEBOOK_ID: c5e83c43-dcc1-4ef9-8d41-2b888a17321f
+
 ## Project Overview
 
-placeExtractor â€” reusable library (+ optional FastAPI service) that parses social-media message-history exports (Instagram first) and emits canonical place records for host projects to store. **Core library and review service implemented**; original plan: `Plans/instagram-export-ingestion.md`, HTML-DM ingestion + caption fetch: `Plans/instagram-dm-place-extraction/`.
+placeExtractor â€” reusable library (+ optional FastAPI service) that parses social-media message-history exports (Instagram first) and emits canonical place records for host projects to store. **Core library and review service implemented**; original plan: `Plans/instagram-export-ingestion.md`, HTML-DM ingestion + caption fetch: `Plans/instagram-dm-place-extraction/`. Two further plans are locked but **not started** — `Plans/multi-client-place-api/` (public multi-client place API) and `Plans/extraction-api/` (stateless `/extract` endpoint with API-key auth, Railway deployment).
 
 ## Hard constraints
 
